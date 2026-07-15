@@ -1,0 +1,57 @@
+<!-- Nav2'nin stok navigate_to_pose_w_replanning_goal_patience_and_recovery.xml'inin birebir
+     kopyasi, tek fark: PlannerSelector'un default_planner'i "GridBased" yerine "DUBIN" (bizim
+     nav2_params.yaml'da sadece "DUBIN"/"REEDS_SHEPP" kayitli, "GridBased" yok - canli testle
+     tespit edildi). decision_node.py, PARKING hedefleri icin /planner_selector (std_msgs/String)
+     topic'ine "REEDS_SHEPP" yayinlayarak PlannerSelector BT dugumunun {selected_planner}
+     blackboard degiskenini calisirken degistirir (NAV2_AUTONOMY_PLAN Feature 4/5.5). -->
+<!--
+  This BT has all the functionalities of navigate_to_pose_w_replanning_and_recovery.xml,
+  with an additional feature to cancel the control closer to the goal proximity and
+  make the robot wait for a specific time, to see if the obstacle clears out before
+  navigating along a significantly longer path to reach the goal location.
+-->
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <!-- Genel Nav2 kurtarması yalnız costmap temizleme ve kısa bekleme yapar. Kör BackUp gerçek
+         trafikte ters yönde harekettir; başarısızlık action istemcisine dönerek graf reroute'u,
+         ardından gerekirse planlı Reeds-Shepp köşe kurtarmasını tetikler. -->
+    <RecoveryNode number_of_retries="2" name="NavigateRecovery">
+      <PipelineSequence name="NavigateWithReplanning">
+        <ControllerSelector selected_controller="{selected_controller}" default_controller="FollowPath" topic_name="controller_selector"/>
+        <PlannerSelector selected_planner="{selected_planner}" default_planner="DUBIN" topic_name="planner_selector"/>
+        <RateController hz="1.0">
+          <RecoveryNode number_of_retries="1" name="ComputePathToPose">
+            <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
+            <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
+          </RecoveryNode>
+        </RateController>
+        <ReactiveSequence name="MonitorAndFollowPath">
+          <PathLongerOnApproach path="{path}" prox_len="3.0" length_factor="2.0">
+            <RetryUntilSuccessful num_attempts="1">
+              <SequenceWithMemory name="CancelingControlAndWait">
+                <CancelControl name="ControlCancel"/>
+                <Wait wait_duration="5.0"/>
+              </SequenceWithMemory>
+            </RetryUntilSuccessful>
+          </PathLongerOnApproach>
+          <RecoveryNode number_of_retries="1" name="FollowPath">
+            <FollowPath path="{path}" controller_id="{selected_controller}" error_code_id="{follow_path_error_code}"/>
+            <ClearEntireCostmap name="ClearLocalCostmap-Context" service_name="local_costmap/clear_entirely_local_costmap"/>
+          </RecoveryNode>
+        </ReactiveSequence>
+      </PipelineSequence>
+      <ReactiveFallback name="RecoveryFallback">
+        <GoalUpdated/>
+        <!-- Spin Ackermann araçta kinematik olarak imkânsızdır; kör BackUp ise normal trafikte
+             geri hareket üretir. Fiziksel manevra yalnız seçilmiş Reeds-Shepp planıyla yapılır. -->
+        <RoundRobin name="RecoveryActions">
+          <Sequence name="ClearingActions">
+            <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
+            <ClearEntireCostmap name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_entirely_global_costmap"/>
+          </Sequence>
+          <Wait wait_duration="5.0"/>
+        </RoundRobin>
+      </ReactiveFallback>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

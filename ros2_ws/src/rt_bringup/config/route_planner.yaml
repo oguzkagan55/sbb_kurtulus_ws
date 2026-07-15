@@ -1,0 +1,28 @@
+# route_planner_node tunable'lari (ROTA_PLANLAYICI_PLANI.md M3).
+route_planner_node:
+  ros__parameters:
+    planning_mode: graph               # graph: statik yol topolojisi; direct: ham waypoint sırası
+    odometry_topic: /odometry/filtered # statik graf map pozunu; mapless profil yerel odom'u kullanır
+    graph_package: rt_bringup
+    graph_relative_path: maps/route_graph.yaml
+    # 4.0 -> 8.0 (M5 canli test): kavsak donus yaylari (r=2.5-3.5m, uzunluk ~3.9-5.5m) 4.0m
+    # araliginda neredeyse bitisik iki poz uretiyordu - buyuk yaw farkli, kisa kirisli bu poz
+    # ciftleri arasinda ComputePathThroughPoses'un alt-DUBIN cozumu "exceeded maximum iterations"
+    # ile aboed oluyordu (plan risk kaydi #1 - "spacing artir" onerisiyle dogrulandi).
+    resample_spacing: 8.0             # rota orneklem araligi (m) - RouteSegment.poses
+    poi_snap_radius: 1.0              # yalnız POI'ye gerçekten verilen hedef durak/park görevine dönüşür
+    projection_max_lateral: 3.0       # aracin en yakin kenara izdusumu icin izin verilen enine mesafe (m)
+    projection_max_heading_deg: 90.0  # heading filtresi - karsi seride yapismayi engeller
+    projection_heading_weight: 2.0    # metre/radyan - kavşakta yakındaki yanlış dönüş yerine araç yönünü korur
+    target_projection_max_lateral: 4.0  # kavşak merkezini kapsar, uzak kenarın hedefi ele geçirmesini önler
+    target_projection_lateral_weight: 2.0  # hedef eşleme skorunda enine hata ağırlığı
+    target_projection_heading_weight: 4.0  # metre/radyan - görev yönüyle uyumsuz dönüşü bastırır
+    connector_heading_min_length: 2.0  # kısa enine bağlantıda ulaşılamaz keskin son yaw üretme
+    # Haritasız profil bu iki değeri kullanır. 60x60 m rolling global costmap'te 25 m sınırı,
+    # hedefi pencere kenarından ve footprint/enflasyon payından uzak tutar.
+    direct_frame_id: map
+    direct_max_leg_distance: 25.0
+    blockage_edge_max_distance: 4.0    # reddedilen Nav2 hedefinin etkin kenara eşleme sınırı (m)
+    blockage_ttl_sec: 30.0             # dinamik engel yüzünden kapanan kenarın geçici yasak süresi
+    retry_hz: 1.0                     # taze poz gelene kadar yeniden cozum deneme sikligi
+    pose_max_age_sec: 2.0             # bu sureden eski odom "taze degil" sayilir

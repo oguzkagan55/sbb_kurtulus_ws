@@ -1,0 +1,53 @@
+<!-- navigate_to_pose_robotaksi.xml'in NavigateThroughPoses kopyasi (ROTA_PLANLAYICI_PLANI.md M5):
+     ComputePathToPose -> ComputePathThroughPoses goals="{goals}"; RateController icine, plan
+     hesaplanmadan ONCE RemovePassedGoals eklendi (route_planner_node'un kalan-poz
+     dilimlemesiyle CAKISMAZ: state_navigating zaten aracin gerisindeki pozlari NavThroughPosesOutput
+     olusturmadan ONCE eler, RemovePassedGoals sadece BT icindeki replanlar arasi ince ayardir).
+     radius=4.0: via'lar 8 m aralikli serit-merkezi cita noktalaridir, hassas durak degil; MPPI'nin
+     viraj cikisindaki gercek izleme hatasi ~3 m'ye ulasir. Daha dar yaricap, yandan gecilen bir
+     via'yi {goals} icinde birakir ve 1 Hz replan Dubins'i o via'ya GERI donen bir donguye zorlar -
+     dongu araci yol kenarinin enflasyon bandina surukleyip "Start occupied" kilitlenmesi uretir
+     (35,10 35,20 0,0 regresyonunda canli olculdu). Kesin varis yalnizca son pozda aranir (0.5 m
+     goal checker).
+     PathLongerOnApproach kaldirildi - coklu-hedef (through-poses) altinda "path 2x uzadi" anlami
+     belirsiz (tek bir goal proximity'sine gore tasarlanmis), ilk surumde risk almaya degmez.
+     Spin zaten yoktu (navigate_to_pose_robotaksi.xml notu ile ayni gerekce - Ackermann kinematik). -->
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="2" name="NavigateRecovery">
+      <PipelineSequence name="NavigateWithReplanning">
+        <ControllerSelector selected_controller="{selected_controller}" default_controller="FollowPath" topic_name="controller_selector"/>
+        <PlannerSelector selected_planner="{selected_planner}" default_planner="DUBIN" topic_name="planner_selector"/>
+        <RateController hz="1.0">
+          <RecoveryNode number_of_retries="1" name="ComputePathThroughPoses">
+            <!-- RecoveryNode TAM 2 cocuk ister (ana eylem + kurtarma) - RemovePassedGoals +
+                 ComputePathThroughPoses bu yuzden tek bir Sequence'a sarilir (canli testte
+                 "must only have 2 children" istisnasiyla tespit edildi). -->
+            <Sequence>
+              <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="4.0"/>
+              <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
+            </Sequence>
+            <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
+          </RecoveryNode>
+        </RateController>
+        <ReactiveSequence name="MonitorAndFollowPath">
+          <RecoveryNode number_of_retries="1" name="FollowPath">
+            <FollowPath path="{path}" controller_id="{selected_controller}" error_code_id="{follow_path_error_code}"/>
+            <ClearEntireCostmap name="ClearLocalCostmap-Context" service_name="local_costmap/clear_entirely_local_costmap"/>
+          </RecoveryNode>
+        </ReactiveSequence>
+      </PipelineSequence>
+      <ReactiveFallback name="RecoveryFallback">
+        <GoalUpdated/>
+        <!-- Spin ve kör BackUp yoktur; navigate_to_pose_robotaksi.xml ile aynı trafik kısıtı. -->
+        <RoundRobin name="RecoveryActions">
+          <Sequence name="ClearingActions">
+            <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
+            <ClearEntireCostmap name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_entirely_global_costmap"/>
+          </Sequence>
+          <Wait wait_duration="5.0"/>
+        </RoundRobin>
+      </ReactiveFallback>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

@@ -1,0 +1,47 @@
+decision_node:
+  ros__parameters:
+    # Statik profilde graf/map ile aynı konum kaynağıdır; mapless overlay bunu /odometry/local
+    # yaparak sabit GPS datumuna ihtiyaç duymadan odom çerçevesinde çalışır.
+    odometry_topic: /odometry/filtered
+    # Nav2 kendi 12 aşamalı kurtarma ağacını tüketince aynı Dubins hedefi yeniden gönderilmez.
+    nav_goal_reroute_after_failures: 1
+    # Reeds-Shepp normal seyir planlayıcısı değildir: önce graf reroute'u ve ikinci Dubins
+    # denemesi tüketilmelidir. Yalnız köşede kinematik olarak sıkışınca geri vites açılır.
+    nav_reeds_shepp_after_reroutes: 1
+    # Reeds-Shepp de başlangıç pozunu reddederse ("Start occupied": footprint köşesi yol
+    # kenarı enflasyon bandında) hiçbir planlayıcı işe yaramaz; az önce üzerinden geçilen
+    # şeride kısa düz geri kaçış tek çıkıştır. Kaçış hakkı sınırlıdır, tükenince güvenli duruş.
+    nav_unstick_reverse_speed: 0.4        # m/s, düz geri
+    nav_unstick_reverse_duration_sec: 3.0 # ~1.2 m geri çekilme
+    nav_unstick_max_attempts: 2
+    # Küçük teğet farkları yeni hedef üretmez; yalnız belirgin dönüş örnekleri korunur.
+    route_checkpoint_min_yaw_deg: 10.0
+    # Düz yolda seyrek ankrajlar, Smac'in şerit geçişini son metreye ertelemesini önler;
+    # aralık hareketli engelin çevresinden geçmeye yetecek manevra alanını korur.
+    route_checkpoint_max_spacing: 12.0
+    # Dönüş giriş merkezini kesin ara hedef yapmak, o nokta sonradan bir engelle dolduğunda
+    # bütün 1 Hz yeniden planları imkânsızlaştırır. Aynı geliş teğeti daha geriden korunur.
+    route_turn_entry_setback: 12.0
+    # Son hedefe çok yakın iç nokta elenir; dönüş içindeki serbest ankraj korunmalıdır.
+    route_final_min_spacing: 8.0
+    # Statik graf rotasında ardışık VIA segmentlerini tek action yapmak plan sürekliliğini
+    # korur. Haritasız rolling-costmap profili bu değeri false yaparak her ham waypoint'i
+    # ayrı gönderir; böylece sıradaki hedef hareketli global pencerenin içinde kalır.
+    route_merge_via_segments: true
+    # Dubins yolunu ileri yönde sürdürülebilir tutmak için keskin graf dönüşüne kontrollü girilir.
+    route_corner_slowdown_distance: 12.0
+    route_corner_max_speed: 1.2
+    # Araç çıkış teğetine hizalanmadan sınır kalkarsa virajın ortasında yeniden hızlanır.
+    route_corner_exit_yaw_tolerance_deg: 15.0
+    # Yarışma görev koordinatı base_link'i değil aracın ön uç noktasını tarif eder. URDF'deki
+    # 3,0 m gövde uzunluğu nedeniyle merkezden ön uca 1,5 m alınır; şartname geçiş toleransı 1 m.
+    mission_goal_front_offset_m: 1.5
+    mission_goal_tolerance_m: 1.0
+    # Nav2'nin kendi progress_checker'i (controller_server: movement_time_allowance=10.0)
+    # BAZEN sessizce tetiklenmiyor (2026-07-14 canli gozlem: duz bir yol parcasinda arac donuk
+    # kalirken 200+ saniye boyunca hic PATIENCE_EXCEEDED bildirmedi). Bu iki deger, ondan
+    # BAGIMSIZ, decision_node'un kendi poz/zaman takibiyle calisan bir yedek tanimlar - esik
+    # kasitli olarak Nav2'ninkinden (10.0s) daha gevsek: Nav2 kendi kontrolunu tetiklerse bu hic
+    # devreye girmez, yalnizca o sessizce atlanirsa 5s farkla bir ust sinir saglar.
+    nav_progress_watchdog_min_movement_m: 0.5
+    nav_progress_watchdog_timeout_sec: 15.0

@@ -1,0 +1,5 @@
+std_msgs/Header header
+uint32 route_id
+geometry_msgs/PoseStamped failed_goal
+uint16 nav_error_code
+string nav_error_msg

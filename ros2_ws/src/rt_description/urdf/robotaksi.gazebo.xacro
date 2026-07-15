@@ -1,0 +1,74 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <gazebo>
+    <plugin filename="gz-sim-ackermann-steering-system" name="gz::sim::systems::AckermannSteering">
+      <left_joint>rear_left_wheel_joint</left_joint><right_joint>rear_right_wheel_joint</right_joint>
+      <left_steering_joint>front_left_steer_joint</left_steering_joint><right_steering_joint>front_right_steer_joint</right_steering_joint>
+      <kingpin_width>1.26</kingpin_width><steering_limit>0.6</steering_limit>
+      <wheel_base>1.3</wheel_base><wheel_separation>1.26</wheel_separation><wheel_radius>0.25</wheel_radius>
+      <!-- 1.46 -> 1.26 (2026-07-10): track_width (teker MERKEZLERI arasi) robotaksi.urdf.xacro'da
+           tekerin govdeyi asmamasi icin daraltildi (bkz. o dosyadaki not); plugin bu XML'de
+           xacro property'sini paylasmiyor, elle senkron tutulmali. -->
+
+      <topic>/cmd_vel</topic>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+    <plugin filename="gz-sim-navsat-system" name="gz::sim::systems::NavSat"/>
+    <!-- wheel/steer joint'lerin canli acisini yayinlar; olmadan robot_state_publisher tekerlek/
+         direksiyon TF'lerini hic guncelleyemiyordu (2026-07-08'de canli testle bulundu: /joint_states
+         arac surerken bile hic mesaj yayinlamiyordu) - bridge.yaml'daki /joint_states girdisiyle eslesir. -->
+    <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher"/>
+  </gazebo>
+  <gazebo reference="base_link"><material>Gazebo/White</material></gazebo>
+  <gazebo reference="laser_link">
+    <sensor type="gpu_lidar" name="rplidar_sensor"><update_rate>15.0</update_rate><topic>scan</topic><gz_frame_id>laser_link</gz_frame_id><lidar><scan><horizontal><!-- 360 -> 720 ornek (2026-07-09): 0.49 derece/isin, yola paralel duvarlarda sut-kesen
+             (grazing) acida isinlari metrelerce arayla dusuruyordu - costmap'te duvar seyrek
+             nokta olarak isleniyor, komsu isinlarin raytrace temizligi bu noktalari silip
+             titretiyordu (duvar ancak yaklasinca "katilasiyor", gec kesif -> temas). 0.25
+             derece/isin gercek RPLIDAR A3 yogunluguna (~0.33) da daha yakin. -->
+            <samples>720</samples><resolution>1</resolution><!-- On sektor: dusuk montajli lidar tam 360'ta kendi govdesini/tekerleklerini gorup
+             costmap'i zehirler (bkz. robotaksi.urdf.xacro laser_joint notu). +-100 derece de
+             YETMEDI: 90 dereceden genis isinlar hafif geriye gidip x=1.5'teki sasi on yuzunu
+             0.55-0.70m'de vuruyordu - footprint onunde "hayalet duvar", MPPI donmus kaldi
+             (2026-07-09 canli /scan dokumuyle dogrulandi). +-88.8 derece: isin asla geriye
+             gitmez. -->
+            <min_angle>-1.55</min_angle><max_angle>1.55</max_angle></horizontal></scan><range><min>0.15</min><max>12.0</max><resolution>0.01</resolution></range></lidar><always_on>true</always_on><visualize>true</visualize></sensor>
+  </gazebo>
+  <gazebo reference="camera_link">
+    <sensor type="camera" name="usb_cam_sensor"><update_rate>30.0</update_rate><topic>image_raw</topic><gz_frame_id>camera_link</gz_frame_id><camera><horizontal_fov>1.396</horizontal_fov><image><width>1280</width><height>720</height><format>R8G8B8</format></image><clip><near>0.02</near><far>300</far></clip></camera><always_on>true</always_on><visualize>false</visualize></sensor>
+  </gazebo>
+  <gazebo reference="imu_link">
+    <!-- <noise> olmadan gz-sim IMU'nun /imu/data covariance alanlari TAMAMEN SIFIR yayinlaniyordu -
+         robot_localization'a "bu olcumde sifir belirsizlik var" demek, EKF'in Kalman kazanci
+         hesabini sayisal olarak patlatiyor (2026-07-08'de canli testle bulundu: ekf_local_node
+         durgun araçta bile saniyeler icinde milyarlarca metreye "kayan" bir konum uretti - Nav2
+         "Robot is out of bounds of the costmap" ile tum hedefleri ABORTED ediyordu). Degerler,
+         MEMS IMU'lar icin yaygin kullanilan ornek buyuklukler (ROS2 topluluk konfigurasyonlarinda
+         sik gorulen ~0.0003 rad/s / ~0.017 m/s^2 stddev) - saha testiyle gercek IMU'ya gore
+         ayarlanmali. -->
+    <sensor type="imu" name="imu_sensor">
+      <update_rate>100.0</update_rate>
+      <topic>imu</topic>
+      <gz_frame_id>imu_link</gz_frame_id>
+      <always_on>true</always_on>
+      <imu>
+        <angular_velocity>
+          <x><noise type="gaussian"><mean>0.0</mean><stddev>0.0003</stddev></noise></x>
+          <y><noise type="gaussian"><mean>0.0</mean><stddev>0.0003</stddev></noise></y>
+          <z><noise type="gaussian"><mean>0.0</mean><stddev>0.0003</stddev></noise></z>
+        </angular_velocity>
+        <linear_acceleration>
+          <x><noise type="gaussian"><mean>0.0</mean><stddev>0.017</stddev></noise></x>
+          <y><noise type="gaussian"><mean>0.0</mean><stddev>0.017</stddev></noise></y>
+          <z><noise type="gaussian"><mean>0.0</mean><stddev>0.017</stddev></noise></z>
+        </linear_acceleration>
+      </imu>
+    </sensor>
+  </gazebo>
+  <gazebo reference="gps_link">
+    <sensor type="navsat" name="gps_sensor"><update_rate>10.0</update_rate><topic>navsat</topic><gz_frame_id>gps_link</gz_frame_id><always_on>true</always_on></sensor>
+  </gazebo>
+  <gazebo reference="depth_camera_link">
+    <sensor type="rgbd_camera" name="d455_sensor"><update_rate>30.0</update_rate><topic>depth_camera</topic><gz_frame_id>depth_camera_link</gz_frame_id><camera><horizontal_fov>1.518</horizontal_fov><image><width>848</width><height>480</height><format>R8G8B8</format></image><clip><near>0.3</near><far>10.0</far></clip></camera><always_on>true</always_on><visualize>false</visualize></sensor>
+  </gazebo>
+</robot>

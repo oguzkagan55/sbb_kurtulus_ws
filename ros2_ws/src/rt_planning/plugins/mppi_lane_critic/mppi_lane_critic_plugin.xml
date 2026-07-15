@@ -1,0 +1,10 @@
+<class_libraries>
+  <library path="mppi_lane_critic">
+    <class type="mppi::critics::LaneKeepingCritic" base_class_type="mppi::critics::CriticFunction">
+      <description>Robotaksi serit takip kritigi: rollout'lari /perception/lane (center_offset, heading_error) gore govde cercevesinde puanlar.</description>
+    </class>
+    <class type="mppi::critics::CruiseSpeedCritic" base_class_type="mppi::critics::CriticFunction">
+      <description>Robotaksi hiz kritigi: hedefe uzak mesafede rollout ortalama ileri hizini hedef seyir hizina yaklastirir.</description>
+    </class>
+  </library>
+</class_libraries>

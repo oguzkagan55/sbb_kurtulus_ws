@@ -1,0 +1,34 @@
+controller_manager:
+  ros__parameters:
+    update_rate: 50 # Hz
+
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+
+    ackermann_steering_controller:
+      type: ackermann_steering_controller/AckermannSteeringController
+
+ackermann_steering_controller:
+  ros__parameters:
+    reference_timeout: 2.0
+    front_steering: true
+    open_loop: false
+    velocity_rolling_window_size: 10
+    position_feedback: true
+    use_stamped_vel: false
+
+    rear_wheels_names:
+      - rear_left_wheel_joint
+      - rear_right_wheel_joint
+    front_wheels_names:
+      - front_left_wheel_joint
+      - front_right_wheel_joint
+    front_steering_joints_names:
+      - front_left_steer_joint
+      - front_right_steer_joint
+
+    wheelbase: 1.3
+    front_wheels_radius: 0.25
+    rear_wheels_radius: 0.25
+    front_wheel_track: 1.46
+    rear_wheel_track: 1.46

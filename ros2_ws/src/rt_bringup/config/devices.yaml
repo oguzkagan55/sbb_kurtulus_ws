@@ -1,0 +1,12 @@
+# USB cihaz kimlikleri — launch sirasinda port tespiti icin (bkz. launch/device_probe.py)
+# Cihazlar /dev/ttyUSB0 gibi takilma sirasina bagli adlarla DEGIL, USB VID/PID
+# kimlikleriyle bulunur. Cihaz degisirse buradaki kimligi guncellemek yeterlidir.
+# Kimlik ogrenme: lsusb  veya  ls -l /dev/serial/by-id/ /dev/v4l/by-id/
+lidar:
+  vid: 0x10c4   # Silicon Labs CP2102 (RPLIDAR A3M1 USB koprusu)
+  pid: 0xea60
+gps:
+  vid: 0x1546   # u-blox ZED-F9P
+  pid: 0x01a9
+camera:
+  name_match: "C920"   # /dev/v4l/by-id/ altindaki isimde aranan model adi

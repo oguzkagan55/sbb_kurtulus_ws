@@ -1,0 +1,57 @@
+# Yerel EKF (EKF #1): odom -> base_link. IMU + (sim'de) tekerlek odometrisini birlestirir.
+# Gercek arac icin odom0 kaynagi hicbir zaman yayinlanmayacagindan (enkoder yok,
+# NAV2_AUTONOMY_PLAN Feature 5) EKF sadece IMU ile calisir - ayni config iki arka ucta da gecerli.
+ekf_local_node:
+  ros__parameters:
+    # bu dev makinede (yazilim-render Gazebo, GPU hizlandirmasi yok - RISKLER.md) 100Hz TALEP
+    # EDILINCE ekf_node "Failed to meet update rate! Took 0.3-0.5s" ile surekli asiyordu (gercek
+    # atilan hiz ~2-3Hz) - bu da odom->base_link TF'in duzensiz/gecikmeli yayinlanmasina,
+    # local_costmap'in "Robot is out of bounds"/"Resulting plan has 0 poses" ile NavigateToPose
+    # hedeflerini ABORTED etmesine yol aciyordu (2026-07-08'de canli testle bulundu ve izole
+    # edildi). 20Hz bu makinede fiilen surdurulebilir, TF'i stabilize ediyor - saha/gercek
+    # Jetson'da yeniden olculup gerekirse yukseltilmeli (bu deger donanima ozel bir kaba tahmin).
+    frequency: 20.0
+    two_d_mode: true
+    publish_tf: true
+    map_frame: map
+    odom_frame: odom
+    base_link_frame: base_link
+    world_frame: odom
+
+    imu0: /imu/data
+    imu0_config: [false, false, false,
+                  true,  true,  true,
+                  false, false, false,
+                  true,  true,  true,
+                  true,  true,  true]
+    imu0_differential: false
+    imu0_relative: false
+    imu0_queue_size: 10
+    imu0_remove_gravitational_acceleration: true
+
+    # Sim'e ozgu: AckermannSteering eklentisinin ic odometrisi, wheel_odometry_covariance_node
+    # tarafindan covariance enjekte edilip yeniden yayinlanmis hali (ham /rt_sim/wheel_odometry
+    # sifir covariance ile geliyor - eklentinin gurultu secenegi yok - bu da EKF'i sayisal
+    # olarak patlatiyordu, 2026-07-08). Gercek aracta bu topic hic yayinlanmaz; EKF eksik
+    # girdiyi gorup sadece IMU ile devam eder.
+    odom0: /rt_sim/wheel_odometry_cov
+    # yaw (poz) false (2026-07-09): mutlak yaw referansi TEK kaynak olmali (imu0). Tekerlek
+    # odometrisinin yaw'i kayma/temas sonrasi kalici sapar ama covariance'i sabit (0.02) -
+    # iki mutlak yaw kaynagi EKF'yi ikisi arasinda "merdivenletir" (duvar bulasmasinin
+    # ikincil mekanizmasi). Yaw HIZI (vyaw) fuzyonda kalir.
+    # x,y (poz) da false (2026-07-10): ayni desenin POZISYON hali canli yakalandi. Tekerlek
+    # odometrisinin mutlak x/y'si olu-hesap (dead reckoning) - duvara surtme/patinaj aninda
+    # hizla sapar ama covariance'i sabit (0.01) oldugundan EKF sapmayi AYNEN takip ediyordu:
+    # (35,10) kosusunda canli olcum, gercek poz (34.76, 3.14) iken odom/local (34.80, 4.74) =
+    # +1.6m y hatasi (tekerlek odom +2.3m idi; yaw/x kusursuzdu, hata SADECE surtme sirasinda
+    # birikti). Local costmap odom cercevesinde yasadigi icin eski isaretler robota gore 1.6m
+    # kayiyor -> rviz4.png'deki duvar bulasmasi/cift bantlar, MPPI'nin hayalet duvarlara karsi
+    # 150x "Optimizer fail" ile kilitlenmesi. Standart pratik: tekerlek odometrisinden yalniz
+    # HIZLAR fuzyonlanir (vx, vy, vyaw); odom poz artik puruzsuz hiz integrasyonundan gelir.
+    odom0_config: [false, false, false,
+                   false, false, false,
+                   true,  true,  false,
+                   false, false, true,
+                   false, false, false]
+    odom0_differential: false
+    odom0_queue_size: 10

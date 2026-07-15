@@ -1,0 +1,16 @@
+# GPS fix + IMU yonelimini yerel ENU pozuna cevirir. Sabit datum kullanilir (ilk-fix-orijin
+# DEGIL) - run'lar arasi tutarlilik icin ve rt_sim/worlds/track.sdf'in <spherical_coordinates>
+# referans noktasiyla eslesmesi icin (NAV2_AUTONOMY_PLAN Feature 5). Deger track.sdf'ten
+# birebir kopyalandi: lat=40.9517, lon=29.4058, heading_deg=0 -> yaw=0.0 rad.
+navsat_transform_node:
+  ros__parameters:
+    frequency: 30.0
+    delay: 3.0
+    magnetic_declination_radians: 0.0
+    yaw_offset: 0.0
+    zero_altitude: true
+    broadcast_utm_transform: false
+    publish_filtered_gps: false
+    use_odometry_yaw: false
+    wait_for_datum: true
+    datum: [40.9517, 29.4058, 0.0]

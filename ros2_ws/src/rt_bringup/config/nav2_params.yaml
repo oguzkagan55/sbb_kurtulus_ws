@@ -1,0 +1,749 @@
+# Nav2 yigin yapilandirmasi (NAV2_AUTONOMY_PLAN Feature 4). controller_server MPPI + Ackermann
+# motion_model + ozel rt_planning::LaneKeepingCritic kullanir. planner_server iki ayri
+# SmacPlannerHybrid ornegi kaydeder ("DUBIN" ileri-sadece genel surus, "REEDS_SHEPP" geri-vitesli
+# park icin) - rt_decision hedefi planner_id ile secer (Feature 5.5).
+# Varsayılan `static` profilde iki costmap de track_static.pgm sınırlarını ve canlı lidar
+# engellerini birleştirir; bu harita taranmış SLAM değil, pist sabitlerinden üretilmiş bir
+# sürülebilirlik maskesidir. `mapless_mode.yaml` açıkça seçildiğinde static_layer iki costmap'ten
+# de çıkar, global pencere rolling olur ve yalnız canlı lidar engelleri kalır.
+
+controller_server:
+  ros__parameters:
+    # KRITIK: controller_server'in hiz geribeslemesi. Varsayilan "odom" topic'ini BU YIGINDA
+    # KIMSE yayinlamaz (bilincli olarak - bkz. rt_sim/config/bridge.yaml, RISKLER R13); parametre
+    # ayarlanmayinca MPPI araci HEP 0 m/s'de saniyor ve her dongude sifirdan ivmelenme planlayip
+    # ~0.3 m/s'de sikisiyordu (2026-07-09'da bulundu, CruiseSpeedCritic diag loguyla kanitlandi:
+    # 27/27 ornekte current_speed=0.000). /odometry/local = ekf_local'in puruzsuz odom-cerceve
+    # ciktisi; /odometry/filtered GPS duzeltme sicramalari icerdigi icin tercih edilmedi.
+    odom_topic: /odometry/local
+    controller_frequency: 20.0
+    min_x_velocity_threshold: 0.001
+    min_y_velocity_threshold: 0.5
+    min_theta_velocity_threshold: 0.001
+    failure_tolerance: 0.3
+    progress_checker_plugins: ["progress_checker"]
+    goal_checker_plugins: ["general_goal_checker"]
+    controller_plugins: ["FollowPath", "ParkingFollowPath", "NavFollowPath"]
+
+    progress_checker:
+      plugin: "nav2_controller::SimpleProgressChecker"
+      required_movement_radius: 0.5
+      movement_time_allowance: 10.0
+
+    general_goal_checker:
+      plugin: "nav2_controller::SimpleGoalChecker"
+      # Seyir waypoint'leri topolojik devir noktalarıdır. İleri-sadece 4 m araç 0.5 m pencereyi
+      # kaçırırsa hedef arkasında kalır ve Dubins tam tur ister; hassas yanaşma PARKING işidir.
+      xy_goal_tolerance: 1.0
+      # 0.785 -> 3.14 (2026-07-10): seyir waypoint'lerinde yon FIILEN UMURSANMAZ (handoff'taki
+      # ilk cozum adayi). Hedef yonelimi decision_node'da GONDERIM anindaki konumdan hedefe
+      # bearing olarak hesaplaniyor; uzak hedefte bu, varis yolunun gercek dogrultusundan cok
+      # farkli cikabiliyor. Canli ornek ((35,10) kosusu): spawn'dan bearing 16 derece, ama varis
+      # koridoru kuzeye (90) akiyor -> arac dogru noktaya kuzey yonunde gelince 74 derecelik yaw
+      # hatasi 0.785 toleransi GECEMIYOR, hedef reddediliyor, DUBIN ileri-sadece oldugundan
+      # J-kancasi/tam tur donguleri basliyordu. 3.14 = yon-agnostik varis; xy toleransi tek
+      # kriter kalir. Yon-kritik hedefler (park/durak) PARKING akisinda ayri ele aliniyor.
+      yaw_goal_tolerance: 3.14
+      stateful: true
+
+    FollowPath:
+      plugin: "nav2_mppi_controller::MPPIController"
+      time_steps: 64
+      model_dt: 0.05
+      # 2000 idi - bu dev makinede (yazilim-render Gazebo, sinirli CPU) controller_server
+      # bazen 4s'lik lifecycle heartbeat'i kacirip lifecycle_manager tarafindan "DOWN" olarak
+      # oldurulecek kadar yavasliyordu (2026-07-08, use_sim_time/covariance duzeltmelerinden
+      # SONRA, ~55s temiz surusten sonra bulundu - ayri bir sorun). 1000'e dusuruldu - bu bir
+      # kalite/hiz odunlesimi (daha az rollout = daha az optimal yorunge), saha/gercek Jetson'da
+      # gercek hesap gucune gore yeniden ayarlanmali.
+      batch_size: 1000
+      vx_std: 2.0
+      vy_std: 0.0
+      wz_std: 0.8
+      # 3.0 -> 2.5 (2026-07-14): NavFollowPath'te ayni gerekceyle zaten yapilmis "Virajlari
+      # guvenli donmesi ve overshoot yapmamasi icin 2.7 -> 2.5" duzeltmesi FollowPath'e hic
+      # uygulanmamisti - oysa J_v3_h1'deki S->W solda donusunu ILK gecis (recovery devreye
+      # girmeden once) hep FollowPath surer. CruiseSpeedCritic bu kontrolcude sadece NIHAI
+      # hedefe mesafeye gore hiz duzenliyor (threshold_to_consider: 8.0, viraj yariçapindan
+      # habersiz) - goal_distance ~51m'de (viraja daha yeni girerken) hiz zaten 2.1-2.5 m/s'ye
+      # tirmaniyordu (canli olcum). min_turning_r=1.9 ile bu hizda viraja girmek araci disa
+      # (guney kenara) tasiyip govde kösesini letal sinira sokuyordu - ayni santimetrik pozda
+      # ((28.8-29.1, 38.6-38.8), yaw ~-136) UC ayri denemede DE degismedi (static_layer, CostCritic
+      # cost_weight duzeltmeleri sonrasi bile) - bu determinizm sorunun MPPI agirlik ayari degil,
+      # viraja asiri hizla girmek oldugunu gosteriyor.
+      vx_max: 2.5
+      # Geri vites seyir (DUBIN) esnasında tamamen kapatıldı (0.0), böylece engelle
+      # karşılaşınca aracın sonsuza kadar geri vitese kilitlenmesi önlendi.
+      # Geri vites gerektiren durumlar (Park/REEDS_SHEPP) ParkingFollowPath üzerinden yönetilir.
+      vx_min: 0.0
+      vy_max: 0.0
+      wz_max: 3.0
+      ax_max: 3.0
+      ax_min: -3.0
+      ay_max: 0.0
+      az_max: 3.5
+      # 2 idi: batch_size dususuyle birlikte 20Hz dongunun bu makinede tutmasi icin 1'e
+      # indirildi (2026-07-09: 367x "missed its desired rate" + 51x "Optimizer fail" resetleri
+      # yuksek hizda ark cizip hedefi kacirmanin ana suphelisi).
+      iteration_count: 1
+      prune_distance: 10.0
+      transform_tolerance: 0.5
+      temperature: 0.8
+      gamma: 0.001
+      motion_model: "Ackermann"
+      AckermannConstraints:
+        min_turning_r: 1.9  # rt_description/vehicle.yaml wheelbase=1.3m'e gore kaba tahmin - saha testiyle ayarlanmali
+      # MPPI'nin sectigi yorungeyi /trajectories marker'i olarak yayinlar (RViz'de izlenir,
+      # bkz. rt_bringup/config/robotaksi_debug.rviz). true -> false (2026-07-09, perf gecisi):
+      # onceden "saha profiline gecerken kapatilabilir" olarak not edilmisti - donus-agirlikli
+      # rotalarda CPU butcesi zorlanirken headless kosularda kimse izlemiyor. --rviz ile canli
+      # teshis gerekirse elle true'ya al (bkz. verify skill).
+      visualize: false
+      regenerate_noises: true
+      critics:
+        [
+          "ConstraintCritic",
+          "CostCritic",
+          "GoalCritic",
+          "GoalAngleCritic",
+          "PathAlignCritic",
+          "PathFollowCritic",
+          "PathAngleCritic",
+          "PreferForwardCritic",
+          "VelocityDeadbandCritic",
+          "CruiseSpeedCritic",
+          "LaneKeepingCritic",
+        ]
+      ConstraintCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 4.0
+      CostCritic:
+        enabled: true
+        cost_power: 1
+        # 0.4 idi ("yavas seyir" kampanyasindan kalma - o sorun aslinda odom_topic hatasiydi).
+        # Nav2 varsayilani 3.81'de engelden kacinma calisti ama engel yanindan gecis neredeyse
+        # durma noktasina yavasliyordu (hizli rollout sabit ufukta enflasyon bolgesine daha
+        # derin girip daha cok maliyet topluyor). 2.0 GECICI TEST'i (2026-07-10) olumsuz cikti
+        # ve 1.0'a geri alindi: carpismalarin kok nedeni cost_weight degil, enflasyon maliyet
+        # alaninin cevrel yaricaptan ONCE sifira dusmesiydi (bkz. inflation_layer notu,
+        # 2026-07-10). cost_scaling_factor dusurulup alan genisleyince 1.0, "duvar yaninda
+        # surunme hizina dusme" regresyonuna karsi da dogru deger. Letal eleme zaten
+        # collision_cost_ (sabit, cost_weight'ten bagimsiz) ile yapilir.
+        # 2026-07-14: deger dosyada 0.05 olarak BULUNDU - yukaridaki notun anlattigi karardan
+        # (1.0) 20x sapma, muhtemelen belgelenmemis bir deneyden kalma regresyon. PathAlign/
+        # PathFollow (15.0) yaninda 0.05 pratikte sifir sayilir - MPPI viraj icinde enflasyon
+        # gradyanina karsi hemen hicbir direnc gostermiyor, arac koseyi kesip govde kösesini
+        # letal sinira (J_v3_h1 batisi, canli iz: (29.07,38.67) yaw=-136) santimetrelerle
+        # sokuyor, sonraki replan "Start occupied" ile reddediyor. 1.0'a duzeltildi (notla tutarli).
+        cost_weight: 1.0
+        critical_cost: 300.0
+        consider_footprint: true
+        near_collision_cost: 253
+        collision_margin_distance: 0.02
+      GoalCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 1.0
+        threshold_to_consider: 2.0
+      GoalAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.0
+        threshold_to_consider: 0.5
+      PathAlignCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 15.0
+        max_path_occupancy_ratio: 0.05
+        trajectory_point_step: 4
+        threshold_to_consider: 0.5
+      PathFollowCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 15.0
+        offset_from_furthest: 20
+        threshold_to_consider: 1.4
+      PathAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 2.0
+        offset_from_furthest: 4
+        threshold_to_consider: 0.5
+      PreferForwardCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 0.5
+      VelocityDeadbandCritic:
+        # DEVRE DISI (2026-07-09): odom_topic hatasina karsi gecici hiz itici olarak eklenmisti.
+        # Geribesleme duzeldikten sonra ters tepiyor: 0-0.8 m/s araligindaki HER rollout adimini
+        # cezalandirdigi icin frenleme rollout'larini bastiriyor, gec fren -> hedef asimi ->
+        # DUBIN (ileri-sadece) + negatif hiz komutu kilitlenmesi yapiyordu. Seyir hizi artik
+        # CruiseSpeedCritic'in isi.
+        enabled: false
+        cost_power: 1
+        cost_weight: 35.0
+        deadband_velocities: [0.8, 0.0, 0.0]
+      CruiseSpeedCritic:
+        enabled: true
+        target_speed: 2.5
+        cost_weight: 15.0
+        threshold_to_consider: 8.0
+        # Budanmış yol bu açıdan fazla yön değiştiriyorsa dinamik engel slalomu veya virajdır;
+        # sabit seyir hızı itişi yerine çift taraflı düşük-hız hedefi uygulanır.
+        path_bend_lookahead: 6.0
+        path_bend_heading_threshold: 0.22 # rad; yaklaşık 12,6 derece
+        path_bend_max_speed: 1.2
+      # rt_planning::LaneKeepingCritic (NAV2_AUTONOMY_PLAN Feature 4) - /perception/lane'in
+      # sabit ileri referanslı (center_offset, heading_error, curvature) modelini gövde
+      # çerçevesinde puanlar. lane_timeout_sec
+      # asilirsa (veya /perception/lane hic yoksa) sessizce devre disi kalir, digerleri
+      # (PathAlign vb.) rotayi takip etmeye devam eder.
+      LaneKeepingCritic:
+        # lane_detector'un metrik BEV'i yalnizca yolun +-4 m'lik seridini gorur ve genis
+        # parlak bloblari (kaldirim/bariyer) reddeder - eski "duvar cizgisini serit sanma"
+        # yanlis pozitifi bu sayede engellenir. Tunable'lar: rt_bringup/config/lane_detector.yaml.
+        enabled: true
+        lateral_weight: 3.0
+        heading_weight: 2.0
+        lane_timeout_sec: 0.5
+        power: 1
+        # Kamera modeli, CriticData.path üzerinde aynı ileri mesafedeki rota teğetine
+        # ilişkilendirilir. Yanal/yön çatışması bu eşikleri aşarsa kritik o çevrimde kapanır;
+        # PathAlign/PathFollow global rotayı izlemeye devam eder. İkinci örnek, eğrilik yönünün
+        # rota yönüyle tutarlı olup olmadığını denetler.
+        route_match_max_distance: 2.25       # m; yarım şerit (1.75 m) + ölçüm payı
+        route_match_max_heading_error: 0.52 # rad; yaklaşık 30 derece
+        route_curvature_check_distance: 2.0 # m; ilk rota referansından ilerisi
+        linear_fit_weight_scale: 0.5         # eğriliksiz lineer model tam modelin yarı etkisinde
+        min_model_confidence: 0.25           # düşük güvenli model bu çevrimde no-op olur
+        max_model_extrapolation: 1.5         # gözlenen boyuna aralığın dışında izin verilen pay
+        # Serit tercihi (opsiyonel, VARSAYILAN KAPALI - 2026-07-14 tasarim karari): aracin
+        # intrinsik/varsayilan davranisi HICBIR yone kendiliginden serit DEGISTIRMEMEK, yalnizca
+        # mevcut seridinde kalmaktir - bunu zaten yukaridaki lateral_weight/center_offset terimi
+        # (HER ZAMAN aktif) tek basina sagliyor, ek bir terime gerek yok. prefer_right_lane/
+        # lane_preference_weight, ileride ACIKCA istenen bir manevra (or. sollama) icin hazir
+        # duran, varsayilan olarak devre disi bir mekanizmadir - "sag seridi tercih et" hicbir
+        # zaman ambient/varsayilan davranis OLMAMALI. bkz. rt_planning::LaneKeepingCritic
+        # (mppi_lane_critic.hpp/cpp).
+        # Ayrica DURUM_RAPORU'nun 2026-07-13 girdisi bu koridorda serit-merkezinde bile lethal
+        # enflasyon bandina yalnizca ~4 cm pay oldugunu, kucuk yanal/yaw sapmalarinin "Start
+        # occupied" donup-duran Dubins/route-blokaj kilitlenmesine yol actigini olcumle
+        # kanitliyor (M5/M7'den beri acik "Nav2 tuning" riski) - canli autonav_sim.py testinde
+        # (35,10 35,20 0,0) preference aktifken (1.0) bir kosuda tam kilitlenme, preference
+        # kapaliyken (0.0) ayni noktadan sorunsuz gecis gozlendi (kesin kanit degil, MPPI
+        # rollout'lari stokastik). Bu da 0.0'in yalnizca tasarim tercihi degil, ayrica dogru
+        # varsayilan oldugunu destekliyor. lane_preference_weight'i EK bir yanal sapma istenen
+        # ACIK bir senaryo (sollama) disinda ASLA aktif etme.
+        prefer_right_lane: true
+        lane_preference_weight: 0.0
+
+    ParkingFollowPath:
+      # DIKKAT: Bu kontrolcu YALNIZ park manevralari icin aktiftir (REEDS_SHEPP hedefleri).
+      # Hassas ve yavas park etme icin ozellestirilmistir.
+      plugin: "nav2_mppi_controller::MPPIController"
+      time_steps: 56
+      model_dt: 0.05
+      batch_size: 1000
+      vx_std: 2.0
+      vy_std: 0.0
+      wz_std: 0.8
+      vx_max: 1.5  # Park esnasinda yavas ve guvenli limit
+      vx_min: -0.5 # Park esnasinda geri gitme hizi (biraz yukseltildi)
+      vy_max: 0.0
+      wz_max: 3.0
+      ax_max: 3.0
+      ax_min: -3.0
+      ay_max: 0.0
+      az_max: 3.5
+      iteration_count: 1
+      prune_distance: 10.0
+      transform_tolerance: 0.5
+      temperature: 0.5
+      gamma: 0.001
+      motion_model: "Ackermann"
+      AckermannConstraints:
+        min_turning_r: 1.9
+      visualize: false
+      regenerate_noises: true
+      critics:
+        [
+          "ConstraintCritic",
+          "CostCritic",
+          "GoalCritic",
+          "GoalAngleCritic",
+          "PathAlignCritic",
+          "PathFollowCritic",
+          "PathAngleCritic",
+          "PreferForwardCritic",
+          "VelocityDeadbandCritic",
+          "CruiseSpeedCritic",
+          "LaneKeepingCritic",
+        ]
+      ConstraintCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 4.0
+      CostCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.5
+        critical_cost: 400.0
+        consider_footprint: true
+        near_collision_cost: 253
+        collision_margin_distance: 0.02
+      GoalCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 4.0
+      GoalAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.0
+        threshold_to_consider: 0.5
+      PathAlignCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 21.0
+        max_path_occupancy_ratio: 0.05
+        trajectory_point_step: 4
+        threshold_to_consider: 0.5
+      PathFollowCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 20.0
+        offset_from_furthest: 20
+        threshold_to_consider: 1.4
+      PathAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 2.0
+        offset_from_furthest: 4
+        threshold_to_consider: 0.5
+      PreferForwardCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 15.0
+        threshold_to_consider: 0.5
+      VelocityDeadbandCritic:
+        enabled: false
+        cost_power: 1
+        cost_weight: 35.0
+        deadband_velocities: [0.8, 0.0, 0.0]
+      CruiseSpeedCritic:
+        enabled: true
+        target_speed: 1.2  # Yavas yaklasim hizi
+        cost_weight: 20.0
+        threshold_to_consider: 8.0
+        path_bend_lookahead: 6.0
+        path_bend_heading_threshold: 0.22
+        path_bend_max_speed: 1.2
+      LaneKeepingCritic:
+        enabled: true  # yanlis-pozitif duvar cizgisi sorunu lane_detector metrik BEV ile cozuldu
+        lateral_weight: 3.0
+        heading_weight: 2.0
+        lane_timeout_sec: 0.5
+        power: 1
+        route_match_max_distance: 2.25
+        route_match_max_heading_error: 0.52
+        route_curvature_check_distance: 2.0
+        linear_fit_weight_scale: 0.5
+        min_model_confidence: 0.25
+        max_model_extrapolation: 1.5
+        # Serit tercihi (opsiyonel, VARSAYILAN KAPALI - 2026-07-14 tasarim karari): aracin
+        # intrinsik/varsayilan davranisi HICBIR yone kendiliginden serit DEGISTIRMEMEK, yalnizca
+        # mevcut seridinde kalmaktir - bunu zaten yukaridaki lateral_weight/center_offset terimi
+        # (HER ZAMAN aktif) tek basina sagliyor, ek bir terime gerek yok. prefer_right_lane/
+        # lane_preference_weight, ileride ACIKCA istenen bir manevra (or. sollama) icin hazir
+        # duran, varsayilan olarak devre disi bir mekanizmadir - "sag seridi tercih et" hicbir
+        # zaman ambient/varsayilan davranis OLMAMALI. bkz. rt_planning::LaneKeepingCritic
+        # (mppi_lane_critic.hpp/cpp).
+        # Ayrica DURUM_RAPORU'nun 2026-07-13 girdisi bu koridorda serit-merkezinde bile lethal
+        # enflasyon bandina yalnizca ~4 cm pay oldugunu, kucuk yanal/yaw sapmalarinin "Start
+        # occupied" donup-duran Dubins/route-blokaj kilitlenmesine yol actigini olcumle
+        # kanitliyor (M5/M7'den beri acik "Nav2 tuning" riski) - canli autonav_sim.py testinde
+        # (35,10 35,20 0,0) preference aktifken (1.0) bir kosuda tam kilitlenme, preference
+        # kapaliyken (0.0) ayni noktadan sorunsuz gecis gozlendi (kesin kanit degil, MPPI
+        # rollout'lari stokastik). Bu da 0.0'in yalnizca tasarim tercihi degil, ayrica dogru
+        # varsayilan oldugunu destekliyor. lane_preference_weight'i EK bir yanal sapma istenen
+        # ACIK bir senaryo (sollama) disinda ASLA aktif etme.
+        prefer_right_lane: true
+        lane_preference_weight: 0.0
+
+    NavFollowPath:
+      # DIKKAT: Bu kontrolcu normal SEYIR icin aktiftir (REEDS_SHEPP_NAV hedefleri).
+      # Virajlarda savrulmayi onlemek icin maksimum hiz 2.5 m/s'ye, geri gitme hizi ise -0.8 m/s'ye ayarlanmistir.
+      plugin: "nav2_mppi_controller::MPPIController"
+      time_steps: 56
+      model_dt: 0.05
+      batch_size: 1000
+      vx_std: 2.0
+      vy_std: 0.0
+      wz_std: 0.8
+      vx_max: 2.5  # Virajlari guvenli donmesi ve overshoot yapmamasi icin 2.7 -> 2.5 indirildi
+      vx_min: -0.8 # Geri vites hizi (seyir esnasinda toparlanmalar icin yukseltildi)
+      vy_max: 0.0
+      wz_max: 3.0
+      ax_max: 3.0
+      ax_min: -3.0
+      ay_max: 0.0
+      az_max: 3.5
+      iteration_count: 1
+      prune_distance: 10.0
+      transform_tolerance: 0.5
+      # 0.5 -> 0.3: dusuk sicaklik = optimizer en iyi rollout'a daha guclu yakinsar,
+      # virajlarda plandan sapan "kesfedici" rollout'lari bastir.
+      temperature: 0.8
+      gamma: 0.001
+      motion_model: "Ackermann"
+      AckermannConstraints:
+        min_turning_r: 1.9
+      visualize: false
+      regenerate_noises: true
+      critics:
+        [
+          "ConstraintCritic",
+          "CostCritic",
+          "GoalCritic",
+          "GoalAngleCritic",
+          "PathAlignCritic",
+          "PathFollowCritic",
+          "PathAngleCritic",
+          "PreferForwardCritic",
+          "VelocityDeadbandCritic",
+          "CruiseSpeedCritic",
+          "LaneKeepingCritic",
+        ]
+      ConstraintCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 4.0
+      CostCritic:
+        enabled: true
+        cost_power: 1
+        # bkz. FollowPath'teki CostCritic notu (2026-07-14) - ayni 0.05->1.0 duzeltmesi burada
+        # da gecerli: NavFollowPath, REEDS_SHEPP_NAV kose kurtarma denemelerinde devrede olan
+        # kontrolcu, yani tam da enflasyon gradyanina direncin en cok gerektigi yer.
+        cost_weight: 1.0
+        critical_cost: 254.0
+        consider_footprint: true
+        near_collision_cost: 253
+        collision_margin_distance: 0.02
+      GoalCritic:
+        enabled: true
+        cost_power: 1
+        # 5.0 -> 3.0: hedefe yaklasirken beeline cekimini zayiflat, PathFollow rotayi
+        # takip ederek hedefe ulassin. 5.0'da arac virajda rotayi kesip hedefe dogru
+        # sapiyordu.
+        cost_weight: 3.0
+        threshold_to_consider: 4.0
+      GoalAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.0
+        threshold_to_consider: 0.5
+      PathAlignCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 15.0
+        max_path_occupancy_ratio: 0.05
+        trajectory_point_step: 4
+        threshold_to_consider: 0.5
+      PathFollowCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 15.0
+        offset_from_furthest: 20
+        threshold_to_consider: 1.4
+      PathAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 2.0
+        offset_from_furthest: 4
+        threshold_to_consider: 0.5
+      PreferForwardCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 0.5
+      VelocityDeadbandCritic:
+        enabled: false
+        cost_power: 1
+        cost_weight: 35.0
+        deadband_velocities: [0.8, 0.0, 0.0]
+      CruiseSpeedCritic:
+        enabled: true
+        target_speed: 2.5
+        cost_weight: 15.0
+        threshold_to_consider: 8.0
+        path_bend_lookahead: 6.0
+        path_bend_heading_threshold: 0.22
+        path_bend_max_speed: 1.2
+      LaneKeepingCritic:
+        enabled: true  # yanlis-pozitif duvar cizgisi sorunu lane_detector metrik BEV ile cozuldu
+        lateral_weight: 3.0
+        heading_weight: 2.0
+        lane_timeout_sec: 0.5
+        power: 1
+        route_match_max_distance: 2.25
+        route_match_max_heading_error: 0.52
+        route_curvature_check_distance: 2.0
+        linear_fit_weight_scale: 0.5
+        min_model_confidence: 0.25
+        max_model_extrapolation: 1.5
+        # Serit tercihi (opsiyonel, VARSAYILAN KAPALI - 2026-07-14 tasarim karari): aracin
+        # intrinsik/varsayilan davranisi HICBIR yone kendiliginden serit DEGISTIRMEMEK, yalnizca
+        # mevcut seridinde kalmaktir - bunu zaten yukaridaki lateral_weight/center_offset terimi
+        # (HER ZAMAN aktif) tek basina sagliyor, ek bir terime gerek yok. prefer_right_lane/
+        # lane_preference_weight, ileride ACIKCA istenen bir manevra (or. sollama) icin hazir
+        # duran, varsayilan olarak devre disi bir mekanizmadir - "sag seridi tercih et" hicbir
+        # zaman ambient/varsayilan davranis OLMAMALI. bkz. rt_planning::LaneKeepingCritic
+        # (mppi_lane_critic.hpp/cpp).
+        # Ayrica DURUM_RAPORU'nun 2026-07-13 girdisi bu koridorda serit-merkezinde bile lethal
+        # enflasyon bandina yalnizca ~4 cm pay oldugunu, kucuk yanal/yaw sapmalarinin "Start
+        # occupied" donup-duran Dubins/route-blokaj kilitlenmesine yol actigini olcumle
+        # kanitliyor (M5/M7'den beri acik "Nav2 tuning" riski) - canli autonav_sim.py testinde
+        # (35,10 35,20 0,0) preference aktifken (1.0) bir kosuda tam kilitlenme, preference
+        # kapaliyken (0.0) ayni noktadan sorunsuz gecis gozlendi (kesin kanit degil, MPPI
+        # rollout'lari stokastik). Bu da 0.0'in yalnizca tasarim tercihi degil, ayrica dogru
+        # varsayilan oldugunu destekliyor. lane_preference_weight'i EK bir yanal sapma istenen
+        # ACIK bir senaryo (sollama) disinda ASLA aktif etme.
+        prefer_right_lane: true
+        lane_preference_weight: 0.0
+
+planner_server:
+  ros__parameters:
+    expected_planner_frequency: 5.0
+    planner_plugins: ["DUBIN", "REEDS_SHEPP", "REEDS_SHEPP_NAV"]
+
+    DUBIN:
+      plugin: "nav2_smac_planner::SmacPlannerHybrid"
+      motion_model_for_search: "DUBIN"
+      angle_quantization_bins: 72
+      # MPPI AckermannConstraints.min_turning_r ile aynı olmalıdır; daha küçük değer
+      # kontrolcünün fiziksel olarak takip edemeyeceği virajlar üretir.
+      minimum_turning_radius: 1.9
+      allow_unknown: true
+      max_iterations: 1000000
+      max_planning_time: 3.0
+      # Hybrid-A* maliyetinde şişirilmiş engel hücrelerini yeterince cezalandırmak, kısa rota
+      # uğruna kaldırım adası köşesini sıyırıp sonraki planda "Start occupied" üretmesini önler.
+      cost_penalty: 3.0
+      analytic_expansion_ratio: 3.5
+      # 200 m varsayılan tablo üç Hybrid-A* örneğini başlatırken dakikalarca bloklayabiliyor.
+      # 20 m, 3.8 m dönüş çapının üzerinde kalır ve yarış pisti yerel sezgiselliği için yeterlidir.
+      lookup_table_size: 20.0
+
+    REEDS_SHEPP:
+      plugin: "nav2_smac_planner::SmacPlannerHybrid"
+      motion_model_for_search: "REEDS_SHEPP"
+      angle_quantization_bins: 72
+      minimum_turning_radius: 1.9  # 1.5 -> 1.9, DUBIN'deki ayni AckermannConstraints tutarlilik duzeltmesi
+      allow_unknown: true
+      max_iterations: 1000000
+      max_planning_time: 3.0
+      cost_penalty: 2.0
+      analytic_expansion_ratio: 3.5
+      # Reeds-Shepp tablo üretimi Dubins'e göre belirgin biçimde pahalıdır. 10 m pencere,
+      # 1.9 m asgari dönüş yarıçapının 5 katından büyük kalırken başlangıç yükünü sınırlar.
+      lookup_table_size: 10.0
+      reverse_penalty: 2.1  # park icin geri vitesi cezalandirir ama yasaklamaz
+
+    REEDS_SHEPP_NAV:
+      plugin: "nav2_smac_planner::SmacPlannerHybrid"
+      motion_model_for_search: "REEDS_SHEPP"
+      angle_quantization_bins: 72
+      minimum_turning_radius: 1.9
+      allow_unknown: true
+      max_iterations: 1000000
+      max_planning_time: 3.0
+      cost_penalty: 3.0
+      analytic_expansion_ratio: 3.5
+      # Ayrı park/kurtarma örnekleri aynı tabloyu yeniden kurduğundan bu pencere de sınırlıdır.
+      lookup_table_size: 10.0
+      reverse_penalty: 500.0
+
+behavior_server:
+  ros__parameters:
+    costmap_topic: local_costmap/costmap_raw
+    footprint_topic: local_costmap/published_footprint
+    cycle_frequency: 10.0
+    behavior_plugins: ["spin", "backup", "wait", "drive_on_heading"]
+    spin:
+      plugin: "nav2_behaviors::Spin"
+    backup:
+      plugin: "nav2_behaviors::BackUp"
+    wait:
+      plugin: "nav2_behaviors::Wait"
+    drive_on_heading:
+      plugin: "nav2_behaviors::DriveOnHeading"
+    global_frame: odom
+    robot_base_frame: base_link
+    transform_tolerance: 0.5
+    simulate_ahead_time: 2.0
+    max_rotational_vel: 1.0
+    min_rotational_vel: 0.1
+    rotational_acc_lim: 3.2
+
+bt_navigator:
+  ros__parameters:
+    global_frame: map
+    robot_base_frame: base_link
+    transform_tolerance: 0.5
+
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      update_frequency: 10.0
+      publish_frequency: 10.0
+      global_frame: odom
+      robot_base_frame: base_link
+      # Nav2 varsayilani (0.3s) bu dev makinede EKF gecikme sicramalarindan (bkz. ekf_local.yaml
+      # notu) daha kisa - asilinca "Robot is out of bounds of the costmap" ile hedefler ABORTED
+      # oluyordu (2026-07-08). EKF frekans dusurmesiyle birlikte ek guvenlik payi.
+      transform_tolerance: 1.0
+      rolling_window: true
+      # 10 -> 16 (2026-07-09): MPPI rollout ufku 56*0.05s = 2.8s ~ 7m @ 2.5m/s, ama 10m
+      # pencerede duvarlar arac merkezinden en fazla 5m'de haritalanabiliyordu - rollout'un
+      # son 2m'si "bos" gorunen bilinmeyen alana taşıyordu, duvarlar gec kesfedilip gec
+      # duzeltmeyle fiziksel temaslara yol aciyordu. 16m (yarim-genislik 8m) ufku + on
+      # tasma payini kapsar.
+      # 16 -> 14 DENENDI (2026-07-09, perf gecisi) -> 16'ya GERI ALINDI: slalom rotasinda
+      # (35,0) araci koni_2(22)/koni_3(27) arasinda ~25m'de sonsuz salinima kilitledi (2 kere
+      # tekrarlandi, MPPI gurultusu degil - tutarli regresyon). 14m yarim-genislik (7m) rollout
+      # ufkuyla (~7m) TAM CAKISIYOR, sifir pay birakiyor; manevra sirasinda payin kendisi
+      # gerekliymis. Digger perf degisiklikleri (always_send_full_costmap, visualize) bu
+      # regresyonu GOSTERMEDI - sorun ozellikle bu boyut degisikligine izole edildi.
+      width: 16
+      height: 16
+      resolution: 0.1
+      footprint: "[[1.6, 0.73], [1.6, -0.73], [-1.5, -0.73], [-1.5, 0.73]]"  # rt_description arac govdesine tam fiziksel uyum
+      # Ince (0.2m) bariyer duvarlar sut-kesen acida costmap'e her zaman tam islenemiyor;
+      # 5cm pay, "haritada tam sinirda gecer gorunen ama fizikte suren" temaslara tampon.
+      footprint_padding: 0.05
+      # static_layer EKLENDI (2026-07-14): onceden yerel costmap yalnizca lidar goruyordu -
+      # statik haritada yol koridoru DISINDAKI HER SEY letal (track_static.pgm, _build_occupancy
+      # varsayilan-dolu), ama MPPI bunu hic bilmiyordu. Cevre-duvarsiz pistte (track_perimeter)
+      # yol kenarinda fiziksel/lidarla gorulur hicbir sey yok -> arac kavsak donusunu genis alip
+      # govde kosesini yol disina tasirdi, planner her replan'de "Start occupied" ile reddederdi
+      # (canli iz: (29.0, 38.3, -140 derece), on kose y=36.7 < yol kenari 37.0 -> seq=3..10
+      # kaskadi, kurtarma tukendi, gorev durdu). Ic-duvarli pistte de ayni gecikme sorunu: lidar
+      # ileri ~178 derece FOV'lu, sola donuste genis-savrulunan taraftaki duvar goruse GEC girer.
+      # Statik sinirlar rollout'lara BASTAN letal gorunur -> CostCritic (consider_footprint:
+      # true) tasan koseyi daha donus icinde eler, arac planner'in reddedecegi poza hic girmez.
+      # Katman birlesimi maksimum-alma: obstacle_layer'in raytrace temizligi statik sinirlari
+      # SILEMEZ (global_costmap'teki ayni bilinçli tasarim). map->odom tf'i zaten mevcut
+      # (global_costmap map cercevesinde ayni tf zinciriyle calisiyor).
+      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_subscribe_transient_local: true
+        transform_tolerance: 1.0  # map->odom donusumu icin, costmap'in kendi toleransiyla ayni
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: true
+        observation_sources: scan
+        scan:
+          topic: /scan
+          max_obstacle_height: 2.0
+          min_obstacle_height: -0.5
+          clearing: true
+          marking: true
+          data_type: "LaserScan"
+          raytrace_max_range: 12.0
+          obstacle_max_range: 10.0
+          # 2026-07-14: tabela/koni gibi ince (r=4cm) nesneler haritaya bilincli cizilmiyor
+          # (yukaridaki not), tespit tek canli lidar taramasina kalir. Lidar 720 orneklem/360
+          # (~0.5 derece/isin) - ince bir direk ~8m'de yalnizca ~0.5-0.6 derecelik aci kaplar,
+          # yani tek bir taramada HICBIR isinin isabet etmemesi olasi (canli gozlemde: aracin
+          # dis-duvarsiz pistte tabelaya CARPMASI, ic-duvarli pistte ise duvara YAKLASIP
+          # DURMASI - haritali/harita-disi nesne arasindaki erken-uyari asimetrisi). Varsayilan
+          # 0.0 (yalnizca en son tarama) yerine kisa bir kayan-pencere: pencere icindeki HERHANGI
+          # bir taramanin isabeti bu dongude de isaretlemeye/temizlemeye dahil edilir - ince
+          # nesnenin bir sonraki (15 Hz) taramada yakalanma sansi ayni kalirken, bir kez
+          # isaretlendiginde donguler arasi "unutulmasi" onlenir. inflation_radius/
+          # cost_scaling_factor'a DOKUNULMADI (bkz. inflation_layer notu - o zaten dar
+          # koridorlarda araci rotadan cikaracak kadar genis, buyutmek M5/M7'den beri acik
+          # koridor-payi regresyonunu agirlastirir; bu ayri, dar-kapsamli bir onlem).
+          observation_persistence: 0.3
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        # 4.0 -> 5.0 (2026-07-10): scaling 4.0'da enflasyon gradyani 2.16m'ye uzaniyordu -
+        # dar koridorlarda CostCritic araci rotadan cikaryordu. 5.0 ile band ~1.9m'ye daralir.
+        # NOT: scaling <= ln(253)/1.028 ~ 5.38 OLMALI (SmacPlanner cevrel yaricapta cost>=1
+        # ister, yoksa tam-footprint kontrolune duser ve zaman asimina ugrar). 6.0 bu esigi
+        # asiyordu -> arac hic hareket edemedi.
+        cost_scaling_factor: 5.0
+        # scaling 5.0 ile cost>=1 bandi ~1.89m. Cevrel yaricap ~1.8m. 1.9m bandi kapsar.
+        inflation_radius: 1.9
+      # true -> false (2026-07-09, perf gecisi): sadece costmap ROS mesajinin HER dongude
+      # (10Hz, 160x160 hucre) tam mi yoksa fark-mi gonderildigini etkiler - carpisma kontrolu/
+      # planlama icin kullanilan ic bellek yapisini DEGISTIRMEZ. RViz costmap eklentisi fark
+      # guncellemelerini zaten destekliyor. Jetson'da da gecerli bir kazanc (Gazebo'ya ozel
+      # degil) - controller_server'in ayni CPU cekirdeklerini MPPI ile paylasan yayin/serilestirme
+      # yukunu azaltir.
+      always_send_full_costmap: false
+
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      update_frequency: 5.0
+      publish_frequency: 2.0
+      global_frame: map
+      robot_base_frame: base_link
+      transform_tolerance: 1.0  # bkz. local_costmap'teki ayni not
+      # true -> false (STATIK_HARITA_PLANI.md SS3): static_layer costmap'i haritadan boyutlandirir,
+      # rolling+sabit boyut ikisi birlikte olmaz. Costmap artik map_server'in yayinladigi
+      # track_static.yaml'in kapsamina (origin=(-25,-11), ~93x75m) sabitlenir - bkz. R1 (arac
+      # bu alanin disina cikarsa "out of bounds" doner, kenar payi V1'de dogrulandi).
+      rolling_window: false
+      # width/height/resolution ARTIK YOK: static_layer bunlari haritadan (track_static.yaml)
+      # okur, burada tekrar tanimlamak static_layer'in boyutlandirmasiyla CATISIR.
+      footprint: "[[1.6, 0.73], [1.6, -0.73], [-1.5, -0.73], [-1.5, 0.73]]"
+      footprint_padding: 0.05  # bkz. local_costmap'teki not (ince duvar / grazing isleme payi)
+      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_subscribe_transient_local: true
+      # obstacle_layer HALA gerekli: koni/kutu/tabela/trafik isigi haritaya BILINCLI cizilmiyor
+      # (tasinabilir - STATIK_HARITA_PLANI.md SS1), tek canli-fiziksel gozlem kaynagi bu katman.
+      # Katman birlesimi maksimum-alma oldugundan lidar'in kendi katmanindaki raytrace temizligi
+      # static_layer'in duvarlarini SILEMEZ (bilincli tasarim, bkz. plan SS3).
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: true
+        observation_sources: scan
+        scan:
+          topic: /scan
+          max_obstacle_height: 2.0
+          min_obstacle_height: -0.5
+          clearing: true
+          marking: true
+          data_type: "LaserScan"
+          raytrace_max_range: 12.0
+          obstacle_max_range: 10.0
+          # 2026-07-14: tabela/koni gibi ince (r=4cm) nesneler haritaya bilincli cizilmiyor
+          # (yukaridaki not), tespit tek canli lidar taramasina kalir. Lidar 720 orneklem/360
+          # (~0.5 derece/isin) - ince bir direk ~8m'de yalnizca ~0.5-0.6 derecelik aci kaplar,
+          # yani tek bir taramada HICBIR isinin isabet etmemesi olasi (canli gozlemde: aracin
+          # dis-duvarsiz pistte tabelaya CARPMASI, ic-duvarli pistte ise duvara YAKLASIP
+          # DURMASI - haritali/harita-disi nesne arasindaki erken-uyari asimetrisi). Varsayilan
+          # 0.0 (yalnizca en son tarama) yerine kisa bir kayan-pencere: pencere icindeki HERHANGI
+          # bir taramanin isabeti bu dongude de isaretlemeye/temizlemeye dahil edilir - ince
+          # nesnenin bir sonraki (15 Hz) taramada yakalanma sansi ayni kalirken, bir kez
+          # isaretlendiginde donguler arasi "unutulmasi" onlenir. inflation_radius/
+          # cost_scaling_factor'a DOKUNULMADI (bkz. inflation_layer notu - o zaten dar
+          # koridorlarda araci rotadan cikaracak kadar genis, buyutmek M5/M7'den beri acik
+          # koridor-payi regresyonunu agirlastirir; bu ayri, dar-kapsamli bir onlem).
+          observation_persistence: 0.3
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        # 4.0 -> 5.0 (2026-07-10): local_costmap ile ayni gerekce.
+        cost_scaling_factor: 5.0
+        # local_costmap ile ayni gerekce.
+        inflation_radius: 1.9
+      # true -> false: bkz. local_costmap'teki ayni not - costmap'i HER dongude (2Hz) tam yerine
+      # fark olarak yayinlar, ic collision-checking veri yapisini etkilemez.
+      always_send_full_costmap: false

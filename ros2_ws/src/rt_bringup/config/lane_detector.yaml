@@ -1,0 +1,36 @@
+# lane_detector_node tunable'lari. Degerler SIM kamerasina gore (rt_description
+# robotaksi.urdf.xacro): 1280x720 @ 80 derece HFOV, yerden 0.4 m, 0.26 rad asagi egik.
+# GERCEK ARAC NOTU: usb_cam takildiginda cam_hfov_rad/cam_height_m/cam_pitch_rad gercek
+# montaja gore olculup burada guncellenmeli - kod degisikligi gerekmez.
+lane_detector_node:
+  ros__parameters:
+    cam_hfov_rad: 1.396          # kamera yatay gorus acisi (rad)
+    cam_height_m: 0.4            # kamera merceginin yerden yuksekligi
+    cam_pitch_rad: 0.26          # asagi bakis acisi - URDF camera_joint pitch ile AYNI olmali
+    cam_forward_offset_m: 1.5    # kamera merceğinin base_link merkezinden +x uzaklığı
+    bev_forward_min_m: 3.0       # BEV'in kameraya en yakin kenari (bundan yakini FOV disi/dar)
+    bev_lateral_halfwidth_m: 4.0 # BEV yanal yari-genisligi; ileri kapsama bundan turetilir (6 m)
+    lane_reference_distance_m: 6.0 # center_offset/heading/curvature için sabit base_link +x referansı
+    lightness_threshold_mode: otsu # otsu: karelik dinamik; adaptive: uzamsal gölge uyarlamalı
+    blur_kernel_px: 5            # HLS L/S kanalları ve Sobel öncesi gürültü yumuşatma
+    adaptive_block_size_px: 51   # adaptive modun yerel penceresi (tek sayı)
+    adaptive_c: -5.0             # negatif değer yerel ortalamanın biraz üstünü seçer
+    yellow_hue_min: 15           # OpenCV HLS hue aralığında sarı alt sınırı (0..179)
+    yellow_hue_max: 40           # OpenCV HLS hue aralığında sarı üst sınırı
+    yellow_saturation_min: 80    # gölgede sarıyı, gri asfalttan S kanalıyla ayırır
+    yellow_lightness_min: 40     # çok karanlık renk gürültüsünü sarı saymaz
+    sobel_kernel_px: 3           # BEV'deki boyuna çizgilerin yatay gradyanı (Sobel-X)
+    sobel_dilate_kernel_px: 7    # kenar desteğini gerçek çizgi kalınlığına yayar (tek sayı)
+    morphology_open_kernel_px: 3 # tekil renk/kenar gürültüsünü temizler
+    morphology_close_kernel_px: 5 # çizgi kenarlarındaki küçük boşlukları kapatır
+    half_lane_width_m: 1.75      # tek cizgi gorulunce merkez bu kadar oteye varsayilir (3.5 m serit)
+    ema_alpha: 0.2               # yalnız debug işareti/komşu şerit ofseti; ana model filtrelenmez
+    min_column_fill: 0.15        # histogram tepesi icin gereken bant doluluk orani
+    max_line_width_m: 0.6        # bundan genis parlak blob cizgi sayilmaz (kaldirim/ada reddi)
+    search_radius_m: 0.9         # mid/far bant pencereli aramada yarim-seride eklenen pay
+    fit_slice_count: 12          # BEV boyunca yakın->uzak uzamsal merkez örneği sayısı
+    fit_min_linear_span_m: 0.75  # daha dar örnek kümesi yön ölçümü sayılmaz
+    fit_min_quadratic_points: 5  # eğrilik için gereken en az sağlam örnek sayısı
+    fit_min_quadratic_span_m: 2.0 # eğrilik için gereken boyuna gözlem açıklığı
+    fit_outlier_threshold_m: 0.35 # komşu şeride/yanlış çizgiye sıçrayan dilim artık eşiği
+    fit_min_confidence: 0.25     # altındaki model valid=false yayımlanır
